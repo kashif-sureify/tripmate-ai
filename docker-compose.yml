@@ -1,0 +1,32 @@
+services:
+  # psql client that connects to the remote (Render) database.
+  # Reads DATABASE_URL from .env (use the External Database URL).
+  #   docker compose run --rm psql                      # interactive shell
+  #   docker compose run --rm psql -c "SELECT version();"
+  psql:
+    image: postgres:16
+    profiles: ["tools"]
+    env_file: .env
+    entrypoint: ["sh", "-c", 'exec psql "$$DATABASE_URL" "$$@"', "psql"]
+
+  # Optional local Postgres for offline development.
+  #   docker compose --profile local up -d db
+  db:
+    image: postgres:16
+    profiles: ["local"]
+    environment:
+      POSTGRES_USER: ${LOCAL_PG_USER:-tripmate}
+      POSTGRES_PASSWORD: ${LOCAL_PG_PASSWORD:-tripmate}
+      POSTGRES_DB: ${LOCAL_PG_DB:-tripmate}
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

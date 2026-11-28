@@ -1,0 +1,15 @@
+langgraph>=1.2.24
+langchain>=1.5.2
+langchain-groq>=1.2.1
+langchain-community>=0.4.2
+psycopg[binary]>=3.3.9
+psycopg_pool>=3.3.3
+python-dotenv>=1.2.4
+tavily-python>=0.8.5
+requests>=2.34.2
+langgraph-checkpoint-postgres>=3.2.1
+airportsdata>=20250101
+pycountry>=26.2.16
+fastapi>=0.165.0
+uvicorn>=0.54.0
+jinja2>=3.1.6
