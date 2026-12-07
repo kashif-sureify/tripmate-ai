@@ -1,7 +1,10 @@
 import time
 from backend import stream_trip
 
-query = "Plan 7 day trip to Japan from hyderabad"
+query = input("Where would you like to go? ").strip()
+if not query:
+    query = "Plan 7 day trip to Japan from hyderabad"
+    print(f"No input given, using default: {query}")
 
 start = time.time()
 final_answer = ""
