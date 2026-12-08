@@ -3,6 +3,8 @@ import os
 import certifi
 from dotenv import load_dotenv, find_dotenv
 from typing import TypedDict, Annotated
+from datetime import date, timedelta
+import json
 import operator
 import uuid
 import httpx
@@ -14,9 +16,9 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, AnyMessage
 
 from langchain_groq import ChatGroq
-from tools.flight_tool import search_flights
+from tools.flight_tool import search_flights, parse_route
 from tools.tavily_tool import tavily_search
-from mcp_client import tavily_mcp_search, aviation_mcp_all
+from mcp_client import tavily_mcp_search, aviation_mcp_all, kiwi_mcp_all
 from prompts import (
     ITINERARY_SYSTEM_PROMPT,
     ITINERARY_USER_TEMPLATE,
@@ -85,6 +87,52 @@ def flight_agent(state: TravelState):
 
     query = state["user_query"]
 
+    # parse_route turns city names into IATA codes (Kiwi reads "Goa" as Genoa, so send "GOI").
+    fly_from, fly_to = parse_route(query)
+    departure_date = date.today() + timedelta(days=30)
+
+    try:
+        result = asyncio.run(kiwi_mcp_all("search-flight", {
+            "flyFrom": fly_from,
+            "flyTo": fly_to,
+            "departureDate": departure_date.strftime("%d/%m/%Y"),
+            "adults": 1,
+            "currency": "INR",
+            "sort": "price",
+        }))
+
+        # Kiwi returns ~27k chars of JSON; keep only the 5 cheapest with the key fields.
+        data = json.loads(result[0]["text"])
+        flights = []
+        for f in data.get("itineraries", [])[:5]:
+            out = f["outbound"]
+            flights.append({
+                "price": f.get("priceFormatted"),
+                "route": " -> ".join(out.get("route", [])),
+                "departure": out.get("departureTime"),
+                "arrival": out.get("arrivalTime"),
+                "stops": out.get("stops"),
+                "airlines": list({s.get("carrierName") for s in out.get("segments", [])}),
+                "booking_url": f.get("bookingUrl"),
+            })
+        flight_data = json.dumps({"source": "Kiwi.com", "date": str(departure_date), "flights": flights}, indent=1)
+    except Exception as e:
+        print("\n Error in flight_agent:", e)
+        flight_data = f"Flight search failed due to an error: {e}"
+
+    return {
+        "flight_results": flight_data,
+        "messages": [AIMessage(content=f"Searched Kiwi.com flights {fly_from} -> {fly_to}.")],
+        "llm_calls": state.get("llm_calls", 0),
+    }
+
+
+# AviationStack version (list_airports / list_airlines are not on the free plan).
+def flight_agent_aviationstack(state: TravelState):
+    print("\n INSIDE FLIGHT AGENT \n")
+
+    query = state["user_query"]
+
     try:
 
         airports = asyncio.run(aviation_mcp_all("list_airports"))
@@ -132,10 +180,11 @@ def hotel_agent(state: TravelState):
     }
     
 def itinerary_agent(state: TravelState):
+    # Keep only the first N characters (~4 chars = 1 token) to stay under Groq's 8,000 TPM limit.
     prompt = ITINERARY_USER_TEMPLATE.format(
         user_query=state["user_query"],
-        flight_results=state["flight_results"],
-        hotel_results=state["hotel_results"],
+        flight_results=str(state["flight_results"])[:2000],
+        hotel_results=str(state["hotel_results"])[:3000],
     )
     response = llm.invoke([SystemMessage(content=ITINERARY_SYSTEM_PROMPT), HumanMessage(content=prompt)])
 
@@ -146,11 +195,12 @@ def itinerary_agent(state: TravelState):
     }
     
 def final_agent(state: TravelState):
+    # Keep only the first N characters (~4 chars = 1 token) to stay under Groq's 8,000 TPM limit.
     final_prompt = FINAL_USER_TEMPLATE.format(
         user_query=state["user_query"],
-        flight_results=state["flight_results"],
-        hotel_results=state["hotel_results"],
-        itinerary=state["itinerary"],
+        flight_results=str(state["flight_results"])[:2000],
+        hotel_results=str(state["hotel_results"])[:3000],
+        itinerary=str(state["itinerary"])[:6000],
     )
     final_response = llm.invoke([SystemMessage(content=FINAL_SYSTEM_PROMPT), HumanMessage(content=final_prompt)])
 

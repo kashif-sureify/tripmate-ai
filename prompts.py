@@ -13,11 +13,10 @@ SHARED_RULES = """\
 GROUNDING RULES (apply to everything you write):
 1. Use only the information in the user request and the tagged data blocks. Never invent
    flight numbers, airlines, schedules, hotel names, prices, ratings, or URLs.
-2. Flight data comes from a LIVE FLIGHT STATUS API (AviationStack). It shows flights that are
-   currently active or recent. It is NOT a fare or schedule search and contains NO ticket prices.
-   Never present those flights as bookable options for the user's travel dates, and never quote a
-   flight price. If you mention a flight, give its airline, flight number, route and status exactly
-   as provided, and say it is an example of a route operator, not a booking recommendation.
+2. Flight data comes from a Kiwi.com fare search for the date shown in the data (1 adult). Quote
+   prices, times, stops, airlines and booking links exactly as provided. Say that prices are for
+   that date at search time and can change, and if the search date differs from the user's dates,
+   say so. Never invent flights or prices that are not in the data.
 3. Hotel data comes from web search snippets. Mention only hotels that appear in the data, cite the
    source URL next to each, and do not state prices, ratings or amenities the snippet does not
    contain. If no price is given, say "price not available".
@@ -112,11 +111,10 @@ OUTPUT FORMAT (Markdown, use exactly these sections and this order)
 ## 1. Trip Summary
 2-4 lines: origin -> destination, length, travelers, travel style, and the assumptions you made.
 ## 2. Flight Information
-- Show the route (IATA codes) and the live flights provided, each with airline, flight number,
-  and status.
-- State clearly: the data is live status only, with no ticket prices or future schedules, so the
-  user should check an airline or a fare site (Google Flights, Skyscanner) for fares and dates.
-- If no flight data was found, say that and give the same advice.
+- Show the route (IATA codes), the search date, and the flight options provided as a table:
+  price, departure -> arrival, stops, airline(s), booking link.
+- Note that prices are from Kiwi.com at search time and can change before booking.
+- If no flight data was found, say that and suggest Kiwi.com, Google Flights or Skyscanner.
 ## 3. Hotel Suggestions
 - Up to 5 hotels from the data: name, why it fits, price if given (otherwise "price not
   available"), and the source link. If no hotels were found, say so and suggest areas to search.
@@ -125,7 +123,8 @@ OUTPUT FORMAT (Markdown, use exactly these sections and this order)
 ## 5. Estimated Budget
 - A table with rows: Flights, Accommodation, Food, Local transport, Activities, Total.
 - Give each row as a low-high range per person in one currency (use the user's currency, else USD).
-- Label the whole section "Estimate - not a quote". Flights must say "check live fares".
+- Label the whole section "Estimate - not a quote". Base the Flights row on the
+  Kiwi.com prices in the data when available.
 ## 6. Final Recommendations
 - 4-6 short bullets: best time to go, visa/entry check, money and payments, safety, packing,
   and one thing to book first.

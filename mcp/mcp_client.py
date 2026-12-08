@@ -24,6 +24,10 @@ client = MultiServerMCPClient(
             "args": ["aviationstack-mcp"],
             "env": {"AVIATION_STACK_API_KEY": AVIATIONSTACK_API_KEY},
         },
+        "kiwi": {
+            "transport": "streamable_http",
+            "url": "https://mcp.kiwi.com",
+        },
     }
 )
 
@@ -111,3 +115,20 @@ async def aviation_mcp_all(tool_name: str, tool_args: dict = None):
         return None
     result = await tool.ainvoke(tool_args or {})
     return result
+
+########################################################
+## Kiwi MCP
+########################################################
+
+async def kiwi_mcp_all(tool_name: str, tool_args: dict = None):
+    tools = await client.get_tools()
+    tool = next(
+        (t for t in tools if t.name == tool_name),
+        None
+    )
+    if tool is None:
+        print(f"Tool '{tool_name}' not found.")
+        return None
+    result = await tool.ainvoke(tool_args or {})
+    return result
+

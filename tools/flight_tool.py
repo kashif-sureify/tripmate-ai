@@ -344,8 +344,8 @@ def parse_route(query: str):
 
     Can return:
     None, None  -> global live flights
-    DAC, NRT    -> filtered route
-    DAC, None   -> all flights from DAC
+    HYD, NRT    -> filtered route
+    HYD, None   -> all flights from HYD
     None, NRT   -> all flights to NRT
     """
 
