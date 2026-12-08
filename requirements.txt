@@ -13,3 +13,6 @@ pycountry>=26.2.16
 fastapi>=0.165.0
 uvicorn>=0.54.0
 jinja2>=3.1.6
+langchain-mcp-adapters>=0.3.2
+mcp>=1.24.0
+nest-asyncio>=1.6.0

@@ -1,3 +1,4 @@
+import asyncio
 import os
 import certifi
 from dotenv import load_dotenv, find_dotenv
@@ -15,12 +16,14 @@ from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, AnyM
 from langchain_groq import ChatGroq
 from tools.flight_tool import search_flights
 from tools.tavily_tool import tavily_search
+from mcp_client import tavily_mcp_search, aviation_mcp_all
 from prompts import (
     ITINERARY_SYSTEM_PROMPT,
     ITINERARY_USER_TEMPLATE,
     FINAL_SYSTEM_PROMPT,
     FINAL_USER_TEMPLATE,
     HOTEL_SEARCH_QUERY_TEMPLATE,
+    FLIGHT_AGENT_PROMPT,
 )
 
 
@@ -62,24 +65,64 @@ class TravelState(TypedDict):
     hotel_results: str
     itinerary: str
     llm_calls: int
-    
+
+
+# def flight_agent(state: TravelState):
+#     query = state["user_query"]
+#     flight_results = search_flights(query)
+
+#     return {
+#         "flight_results": flight_results,
+#         "messages": [
+#             AIMessage(content=f"Found flight results for query: {query}")
+#         ],
+#         "llm_calls": state.get("llm_calls", 0) + 1
+#     }
+
 
 def flight_agent(state: TravelState):
+    print("\n INSIDE FLIGHT AGENT \n")
+
     query = state["user_query"]
-    flight_results = search_flights(query)
-    
+
+    try:
+
+        airports = asyncio.run(aviation_mcp_all("list_airports"))
+
+        airlines = asyncio.run(aviation_mcp_all("list_airlines"))
+
+        print("\n Airports:", airports)
+        print("\n Airlines:", airlines)
+
+        prompt = FLIGHT_AGENT_PROMPT.format(
+            query=query,
+            airport_data=airports[:1000], airline_data=airlines[:1000]
+        )
+
+        flight_data = llm.invoke(
+            [
+                SystemMessage(
+                    content="You are an expert travel flight planner."
+                ),
+                HumanMessage(content=prompt),
+            ]
+        ).content
+    except Exception as e:
+        print("\n Error in flight_agent:", e)
+        flight_data = f"Flight information could not be retrieved due to an error: {e}"
     return {
-        "flight_results": flight_results,
+        "flight_results": flight_data,
         "messages": [
-            AIMessage(content=f"Found flight results for query: {query}")
+            AIMessage(
+                content="Flight recommendations have been updated."
+            )
         ],
-        "llm_calls": state.get("llm_calls", 0) + 1
+        "llm_calls": state.get("llm_calls", 0) + 1,
     }
     
 def hotel_agent(state: TravelState):
     query = HOTEL_SEARCH_QUERY_TEMPLATE.format(user_query=state["user_query"])
-    hotel_results = tavily_search(query)
-    
+    hotel_results = asyncio.run(tavily_mcp_search(query))
     return {
         "hotel_results": hotel_results,
         "messages": [

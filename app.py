@@ -1,6 +1,7 @@
 from pathlib import Path
 import traceback
 import uvicorn
+import nest_asyncio
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -17,6 +18,7 @@ app = FastAPI(
     description="LangGraph Multi-Agent Travel Planner with FastAPI Frontend",
     version="1.0.0"
 )
+nest_asyncio.apply()
 
 
 app.mount(
@@ -48,7 +50,7 @@ async def home(request: Request):
 
 
 @app.post("/api/travel")
-def travel_planner(request_data: TravelRequest):
+async def travel_planner(request_data: TravelRequest):
     try:
         user_message = request_data.message.strip()
 
