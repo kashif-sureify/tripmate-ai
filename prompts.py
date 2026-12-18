@@ -321,3 +321,24 @@ Generate:
 
 Return concise travel guidance.
 """
+
+
+# --------------------------------------------------------------------------- #
+# Revise a finished plan (revise_trip in backend.py)
+# --------------------------------------------------------------------------- #
+
+REVISE_USER_TEMPLATE = """\
+<current_plan>
+{plan}
+</current_plan>
+
+<trip_details>
+{trip_details}
+</trip_details>
+
+<change_request>
+{change_request}
+</change_request>
+
+Apply the change request to the current plan. Keep the same six sections and format. Change only what the request needs. Do not invent new flights, hotels or prices.
+"""
