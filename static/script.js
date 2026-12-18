@@ -2,7 +2,14 @@ let currentThreadId = localStorage.getItem("travel_thread_id") || null;
 let latestAnswerMarkdown = "";
 let waitingForApproval = false;
 
+let pipeline = [];          // every step of this run, in order
+let agentStatus = {};       // step -> "pending" | "running" | "waiting" | "done"
+
 const AGENT_LABELS = {
+  supervisor: "🧭 Supervisor",
+  guardrail_blocked: "🛡️ Guardrail",
+  human_approval: "👤 Human Review",
+  final_agent: "✅ Final Agent",
   flight_agent: "✈️ Flight Agent",
   hotel_agent: "🏨 Hotel Agent",
   weather_agent: "🌦️ Weather Agent",
@@ -57,21 +64,97 @@ function renderMarkdown(element, markdown) {
   }
 }
 
+function renderPipeline() {
+  const chips = document.getElementById("agentChips");
+  chips.innerHTML = "";
+
+  pipeline.forEach((agent) => {
+    const status = agentStatus[agent] || "pending";
+    const icon = { done: "✓ ", running: "⏳ ", waiting: "⏸ " }[status] || "";
+    const chip = document.createElement("span");
+    chip.className = `agent-chip ${status}`;
+    chip.textContent = icon + (AGENT_LABELS[agent] || agent);
+    chips.appendChild(chip);
+  });
+}
+
+function startPipeline() {
+  pipeline = ["supervisor"];
+  agentStatus = {};
+  document.getElementById("supervisorReasoning").textContent = "Supervisor is choosing agents...";
+  document.getElementById("workflowSection").classList.remove("hidden");
+  renderPipeline();
+}
+
+// Handle one progress event sent by the backend (see _stream_events in backend.py).
+function handleEvent(event) {
+  if (event.event === "error") {
+    throw new Error(event.error || "Something went wrong.");
+  }
+
+  if (event.event === "thread") {
+    currentThreadId = event.thread_id;
+    localStorage.setItem("travel_thread_id", currentThreadId);
+  } else if (event.event === "plan") {
+    pipeline = event.guardrail_allowed === false
+      ? ["supervisor", "guardrail_blocked"]
+      : ["supervisor", ...event.selected_agents, "human_approval", "final_agent"];
+    showWorkflow(event);
+  } else if (event.event === "running") {
+    agentStatus[event.agent] = "running";
+  } else if (event.event === "waiting") {
+    agentStatus[event.agent] = "waiting";
+  } else if (event.event === "done") {
+    agentStatus[event.agent] = "done";
+  }
+
+  renderPipeline();
+}
+
+// Read the response line by line (one JSON event per line) and return the final result.
+async function readEvents(response) {
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || "Something went wrong.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let result = null;
+
+  const handleLine = (line) => {
+    if (!line.trim()) return;
+    const event = JSON.parse(line);
+    if (event.event === "result") {
+      result = event;
+    } else {
+      handleEvent(event);
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    lines.forEach(handleLine);
+  }
+  handleLine(buffer);
+
+  if (!result) {
+    throw new Error("The connection closed before the plan was ready.");
+  }
+  return result;
+}
+
 function showWorkflow(data) {
   const section = document.getElementById("workflowSection");
   const reasoning = document.getElementById("supervisorReasoning");
-  const chips = document.getElementById("agentChips");
   const guardrailBadge = document.getElementById("guardrailBadge");
 
   reasoning.textContent = data.supervisor_reasoning || "Supervisor routing completed.";
-  chips.innerHTML = "";
-
-  (data.selected_agents || []).forEach((agent) => {
-    const chip = document.createElement("span");
-    chip.className = "agent-chip";
-    chip.textContent = AGENT_LABELS[agent] || agent;
-    chips.appendChild(chip);
-  });
 
   if (data.guardrail_allowed === false) {
     guardrailBadge.textContent = "Guardrail blocked";
@@ -163,9 +246,11 @@ async function sendMessage() {
   }
 
   setLoading(true, "draft");
+  startPipeline();
+  showChangeBox(false);
 
   try {
-    const response = await fetch("/api/travel", {
+    const response = await fetch("/api/travel/stream", {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -176,17 +261,9 @@ async function sendMessage() {
       })
     });
 
-    const data = await response.json();
-
-    if (!response.ok || !data.success) {
-      throw new Error(data.error || "Something went wrong.");
-    }
-
-    currentThreadId = data.thread_id;
-    localStorage.setItem("travel_thread_id", currentThreadId);
+    const data = await readEvents(response);
 
     showWorkflow(data);
-    showChangeBox(false);
     showBudget(data.budget_results);
 
     if (data.requires_approval) {
@@ -225,7 +302,8 @@ async function submitApproval(approved) {
   setLoading(true, "approval");
 
   try {
-    const response = await fetch("/api/travel/approve", {
+    document.getElementById("approvalSection").classList.add("hidden");
+    const response = await fetch("/api/travel/approve/stream", {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -237,11 +315,7 @@ async function submitApproval(approved) {
       })
     });
 
-    const data = await response.json();
-
-    if (!response.ok || !data.success) {
-      throw new Error(data.error || "Could not resume the travel workflow.");
-    }
+    const data = await readEvents(response);
 
     showWorkflow(data);
     hideApproval();
@@ -249,6 +323,7 @@ async function submitApproval(approved) {
     showResult(data.answer, data.thread_id, false);
     showChangeBox(true);
   } catch (error) {
+    document.getElementById("approvalSection").classList.remove("hidden");
     showError(error.message);
   } finally {
     setLoading(false, "approval");

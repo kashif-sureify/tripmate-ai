@@ -692,35 +692,36 @@ def _serialize_result(result: dict[str, Any], thread_id: str) -> dict[str, Any]:
     }
 
 
+def _initial_state(user_query: str) -> dict[str, Any]:
+    return {
+        "messages": [HumanMessage(content=user_query)],
+        "user_query": user_query,
+        "trip_data": {},  # filled in by the supervisor
+        "guardrail_allowed": True,
+        "guardrail_reason": "",
+        "selected_agents": [],
+        "trip_constraints": _empty_constraints(),
+        "supervisor_reasoning": "",
+        "flight_results": "",
+        "hotel_results": "",
+        "weather_results": "",
+        "budget_results": "",
+        "itinerary": "",
+        "approval_request": "",
+        "approved": False,
+        "human_feedback": "",
+        "final_response": "",
+        "llm_calls": 0,
+    }
+
+
 def run_trip(user_query: str, thread_id: str | None = None):
     if not thread_id:
         thread_id = str(uuid.uuid4().hex)
 
     config = {"configurable": {"thread_id": thread_id}}
 
-    result = app_graph.invoke(
-        {
-            "messages": [HumanMessage(content=user_query)],
-            "user_query": user_query,
-            "trip_data": {},  # filled in by the supervisor
-            "guardrail_allowed": True,
-            "guardrail_reason": "",
-            "selected_agents": [],
-            "trip_constraints": _empty_constraints(),
-            "supervisor_reasoning": "",
-            "flight_results": "",
-            "hotel_results": "",
-            "weather_results": "",
-            "budget_results": "",
-            "itinerary": "",
-            "approval_request": "",
-            "approved": False,
-            "human_feedback": "",
-            "final_response": "",
-            "llm_calls": 0,
-        },
-        config,
-    )
+    result = app_graph.invoke(_initial_state(user_query), config)
 
     return _serialize_result(result, thread_id)
 
@@ -781,22 +782,69 @@ def revise_trip(thread_id: str, feedback: str):
 
 def stream_trip(user_query: str, thread_id: str | None = None):
     """Yield (node_name, state_update) as each graph node finishes."""
-    if not thread_id:
-        thread_id = uuid.uuid4().hex
+    config = {"configurable": {"thread_id": thread_id or uuid.uuid4().hex}}
 
-    config = {"configurable": {"thread_id": thread_id}}
-    inputs = {
-        "messages": [HumanMessage(content=user_query)],
-        "user_query": user_query,
-        "trip_data": {},  # filled in by the supervisor
-        "flight_results": "",
-        "hotel_results": "",
-        "weather_results": "",
-        "budget_results": "",
-        "itinerary": "",
-        "llm_calls": 0,
-    }
-
-    for chunk in app_graph.stream(inputs, config, stream_mode="updates"):
+    for chunk in app_graph.stream(
+        _initial_state(user_query), config, stream_mode="updates"
+    ):
         for node_name, update in chunk.items():
             yield node_name, update
+
+
+# =========================
+# Live progress for the UI
+# =========================
+
+
+def _stream_events(graph_input, thread_id: str):
+    """Run the graph and yield one small dict per step, for the UI to show progress:
+
+        thread   -> the thread id
+        running  -> an agent started        (agent)
+        done     -> an agent finished       (agent)
+        waiting  -> paused for human review (agent)
+        plan     -> the supervisor's choice (selected_agents, supervisor_reasoning, guardrail_allowed)
+        result   -> the final answer, same dict as run_trip() returns
+    """
+    config = {"configurable": {"thread_id": thread_id}}
+    yield {"event": "thread", "thread_id": thread_id}
+
+    interrupt_info = None
+    # "tasks" tells us when a node starts and ends; "updates" gives us what it returned.
+    for mode, data in app_graph.stream(
+        graph_input, config, stream_mode=["tasks", "updates"]
+    ):
+        if mode == "tasks":
+            if "input" in data:  # only a start event has "input"
+                event = "running"
+            elif data.get("interrupts"):
+                event = "waiting"
+            else:
+                event = "done"
+            yield {"event": event, "agent": data["name"]}
+
+        elif "supervisor" in data:
+            update = data["supervisor"]
+            yield {
+                "event": "plan",
+                "selected_agents": update["selected_agents"],
+                "supervisor_reasoning": update["supervisor_reasoning"],
+                "guardrail_allowed": update["guardrail_allowed"],
+            }
+
+        elif "__interrupt__" in data:
+            interrupt_info = data["__interrupt__"]
+
+    result = dict(app_graph.get_state(config).values)
+    if interrupt_info:
+        result["__interrupt__"] = interrupt_info
+    yield {"event": "result", **_serialize_result(result, thread_id)}
+
+
+def stream_trip_events(user_query: str, thread_id: str | None = None):
+    return _stream_events(_initial_state(user_query), thread_id or uuid.uuid4().hex)
+
+
+def stream_resume_events(thread_id: str, approved: bool, feedback: str = ""):
+    resume = Command(resume={"approved": approved, "feedback": feedback.strip()})
+    return _stream_events(resume, thread_id)
