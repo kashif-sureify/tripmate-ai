@@ -10,7 +10,7 @@ from dotenv import load_dotenv, find_dotenv
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_groq import ChatGroq
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 load_dotenv(find_dotenv())
 
@@ -111,7 +111,18 @@ def extract_prompt_data(query: str, llm=None) -> dict:
             "schema": json.dumps(TripPromptData.model_json_schema()),
         }
     )
-    found = TripPromptData.model_validate_json(text)
+    return build_trip_data(json.loads(text))
+
+
+def build_trip_data(raw: dict | None) -> dict:
+    """Turn raw extracted fields (start_day/month/year, num_travelers, ...) into the final trip_data dict.
+
+    Missing or invalid values are replaced by the defaults, so `build_trip_data({})` is all defaults.
+    """
+    try:
+        found = TripPromptData.model_validate(raw or {})
+    except ValidationError:
+        found = TripPromptData()
 
     start = DEFAULT_START_DATE
     if found.start_month:
